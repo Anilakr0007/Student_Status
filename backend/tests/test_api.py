@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -58,3 +60,30 @@ def test_sso_start() -> None:
     response = client.post("/api/auth/sso/microsoft/start")
     assert response.status_code == 200
     assert response.json()["provider"] == "microsoft"
+
+
+def test_create_student_and_record_payment() -> None:
+    student = {
+        "student_code": f"STU-{uuid4().int % 9000 + 1000:04d}",
+        "initials": "TS",
+        "name": "Test Student",
+        "email": f"test.student.{uuid4().hex[:8]}@example.com",
+        "phone": "+91-9000000000",
+        "date_of_birth": "2001-01-01",
+        "city": "Bengaluru",
+        "emergency_contact_name": "Test Contact",
+        "emergency_contact_phone": "+91-9000000001",
+        "course": "Product Design",
+        "batch": "PD-05",
+        "enrollment_date": "2026-08-28",
+        "fee_plan": "Full payment",
+        "total_fee": 50000,
+        "paid_amount": 0,
+    }
+    response = client.post("/api/students", json=student)
+    assert response.status_code == 201
+    created = response.json()
+    payment = client.post(f"/api/students/{created['id']}/payments", json={"amount": 50000, "method": "upi", "paid_on": "2026-08-28"})
+    assert payment.status_code == 201
+    assert payment.json()["status"] == "Paid"
+    assert payment.json()["balance"] == 0

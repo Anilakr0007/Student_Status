@@ -8,6 +8,7 @@ dependencies = [
   "uvicorn[standard]>=0.34.0",
   "polars>=1.30.0",
   "pydantic-settings>=2.7.0",
+  "email-validator>=2.2.0",
 ]
 
 [project.optional-dependencies]

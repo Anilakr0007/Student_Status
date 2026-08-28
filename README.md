@@ -12,6 +12,8 @@ The product and technical plan is documented in [STUDENT_PLATFORM_SPEC.md](STUDE
 
 See [backend/README.md](backend/README.md) for the FastAPI setup. Start it with `python -m uvicorn app.main:app --app-dir backend --reload`, then serve the repository root with any static web server. The frontend falls back to seed data when the API is unavailable.
 
-## Next Build Step
+## Backend Status
 
-The intended production stack is Next.js, TypeScript, PostgreSQL, Prisma, Redis/BullMQ, private object storage, and an OpenID Connect/SAML identity provider. Node.js and npm are required before converting the MVP into that full-stack implementation.
+The Python backend is now a persistent FastAPI application with SQLite storage, Pydantic validation, Polars reporting/filtering, student creation, INR payment recording, documents, attendance seed data, CSV export, and a student-safe `/api/me` endpoint. See [backend/README.md](backend/README.md) for setup and API details.
+
+For production, replace SQLite with PostgreSQL migrations, connect real OIDC/SAML callbacks, add server-side session authentication, private object storage, and payment-provider webhooks.

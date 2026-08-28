@@ -1,24 +1,31 @@
 from __future__ import annotations
 
 from io import BytesIO
+from contextlib import asynccontextmanager
+import sqlite3
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import polars as pl
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.database import connect, init_db, row_to_dict
+
+Currency = Literal["INR"]
+StudentStatus = Literal["Paid", "Due soon", "Overdue"]
 
 
 class Student(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    student_code: str = Field(pattern=r"^STU-[0-9]{4}$")
-    initials: str = Field(min_length=2, max_length=3)
+    student_code: str
+    initials: str
     name: str
-    email: str
+    email: EmailStr
     phone: str = Field(pattern=r"^\+91-[0-9]{10}$")
     date_of_birth: str
     city: str
@@ -28,20 +35,63 @@ class Student(BaseModel):
     batch: str
     enrollment_date: str
     fee_plan: str
-    total_fee: float = Field(ge=0)
-    paid_amount: float = Field(ge=0)
-    status: Literal["Paid", "Due soon", "Overdue"]
-    balance: float = Field(ge=0)
+    total_fee: int = Field(ge=0)
+    paid_amount: int = Field(ge=0)
+    status: StudentStatus
+    balance: int = Field(ge=0)
+
+
+class StudentCreate(BaseModel):
+    student_code: str = Field(pattern=r"^STU-[0-9]{4}$")
+    initials: str = Field(min_length=2, max_length=3)
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone: str = Field(pattern=r"^\+91-[0-9]{10}$")
+    date_of_birth: str
+    city: str
+    emergency_contact_name: str
+    emergency_contact_phone: str = Field(pattern=r"^\+91-[0-9]{10}$")
+    course: str
+    batch: str
+    enrollment_date: str
+    fee_plan: str
+    total_fee: int = Field(ge=0)
+    paid_amount: int = Field(ge=0)
+
+
+class PaymentCreate(BaseModel):
+    amount: int = Field(gt=0)
+    method: Literal["upi", "card", "bank_transfer", "cash"]
+    reference: str | None = Field(default=None, max_length=100)
+    paid_on: str
+
+
+class PaymentSummary(BaseModel):
+    student_id: UUID
+    student_name: str
+    course: str
+    status: Literal["Due soon", "Overdue"]
+    amount_due: int = Field(ge=0)
+
+
+class PaymentResponse(BaseModel):
+    items: list[PaymentSummary]
+    total_outstanding: int = Field(ge=0)
+    currency_code: Currency = "INR"
+
+
+class StudentMe(Student):
+    currency_code: Currency = "INR"
 
 
 class DashboardSummary(BaseModel):
     total_students: int
-    collected_this_month: float
+    collected_this_month: int
     active_courses: int
     average_attendance: float
     overdue_payments: int
     documents_for_review: int
-    currency_code: Literal["INR"] = "INR"
+    currency_code: Currency = "INR"
 
 
 class SsoStartResponse(BaseModel):
@@ -50,169 +100,109 @@ class SsoStartResponse(BaseModel):
     message: str
 
 
-class PaymentSummary(BaseModel):
-    student_id: UUID
-    student_name: str
-    course: str
-    status: Literal["Due soon", "Overdue"]
-    amount_due: float = Field(ge=0)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
 
 
-class PaymentResponse(BaseModel):
-    items: list[PaymentSummary]
-    total_outstanding: float = Field(ge=0)
-    currency_code: Literal["INR"] = "INR"
-
-
-class StudentMe(BaseModel):
-    id: UUID
-    student_code: str
-    name: str
-    email: str
-    phone: str
-    date_of_birth: str
-    city: str
-    emergency_contact_name: str
-    emergency_contact_phone: str
-    course: str
-    batch: str
-    enrollment_date: str
-    fee_plan: str
-    total_fee: float
-    paid_amount: float
-    status: Literal["Active", "Paused", "Completed"]
-    balance: float = Field(ge=0)
-    currency_code: Literal["INR"] = "INR"
-
-
-STUDENTS: tuple[Student, ...] = (
-    Student(id=uuid4(), student_code="STU-1001", initials="JM", name="Jordan Mitchell", email="jordan.mitchell@email.com", phone="+91-9876543210", date_of_birth="1998-05-12", city="Bengaluru", emergency_contact_name="Maya Mitchell", emergency_contact_phone="+91-9876501234", course="Product Design", batch="PD-04 · Spring 2025", enrollment_date="2025-01-12", fee_plan="Full payment", total_fee=85000, paid_amount=85000, status="Paid", balance=0),
-    Student(id=uuid4(), student_code="STU-1002", initials="SK", name="Sana Khan", email="sana.khan@email.com", phone="+91-9876543211", date_of_birth="2000-08-21", city="Hyderabad", emergency_contact_name="Aamir Khan", emergency_contact_phone="+91-9876501235", course="Full-stack Engineering", batch="FE-12 · Spring 2025", enrollment_date="2025-01-18", fee_plan="Monthly · 6 instalments", total_fee=120000, paid_amount=80000, status="Due soon", balance=40000),
-    Student(id=uuid4(), student_code="STU-1003", initials="OL", name="Owen Lee", email="owen.lee@email.com", phone="+91-9876543212", date_of_birth="1997-02-04", city="Chennai", emergency_contact_name="Anita Lee", emergency_contact_phone="+91-9876501236", course="Data Analytics", batch="DA-08 · Winter 2025", enrollment_date="2024-11-04", fee_plan="Full payment", total_fee=95000, paid_amount=95000, status="Paid", balance=0),
-    Student(id=uuid4(), student_code="STU-1004", initials="NA", name="Nia Adams", email="nia.adams@email.com", phone="+91-9876543213", date_of_birth="1999-11-19", city="Pune", emergency_contact_name="Chris Adams", emergency_contact_phone="+91-9876501237", course="Product Design", batch="PD-04 · Spring 2025", enrollment_date="2025-01-12", fee_plan="Monthly · 6 instalments", total_fee=85000, paid_amount=65000, status="Overdue", balance=20000),
-    Student(id=uuid4(), student_code="STU-1005", initials="RP", name="Ravi Patel", email="ravi.patel@email.com", phone="+91-9876543214", date_of_birth="1998-09-30", city="Mumbai", emergency_contact_name="Kiran Patel", emergency_contact_phone="+91-9876501238", course="Full-stack Engineering", batch="FE-11 · Winter 2025", enrollment_date="2024-11-10", fee_plan="Full payment", total_fee=120000, paid_amount=120000, status="Paid", balance=0),
-)
-
-app = FastAPI(
-    title="Student Status API",
-    version="0.1.0",
-    summary="Institute operations API for students, payments, courses, and documents",
-)
+app = FastAPI(title="Student Status API", version="1.0.0", summary="Institute operations API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://localhost:5173", "http://localhost:5500", "http://127.0.0.1:5500", "null"],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
 )
 
 
-def students_frame(students: tuple[Student, ...] = STUDENTS) -> pl.DataFrame:
-    return pl.DataFrame([student.model_dump(mode="json") for student in students])
+def get_students() -> list[Student]:
+    with connect() as connection:
+        return [Student.model_validate(row_to_dict(row)) for row in connection.execute("SELECT * FROM students ORDER BY name")]
+
+
+def find_student(student_id: UUID) -> Student:
+    with connect() as connection:
+        row = connection.execute("SELECT * FROM students WHERE id = ?", (str(student_id),)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return Student.model_validate(row_to_dict(row))
 
 
 @app.get("/api/health", tags=["system"])
 async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "student-status-api"}
+    return {"status": "ok", "service": "student-status-api", "database": "sqlite"}
 
 
 @app.get("/api/dashboard/summary", response_model=DashboardSummary, tags=["dashboard"])
 async def dashboard_summary() -> DashboardSummary:
-    frame = students_frame()
-    overdue = frame.filter(pl.col("status") == "Overdue")
-    return DashboardSummary(
-        total_students=frame.height,
-        collected_this_month=42800.0,
-        active_courses=14,
-        average_attendance=91.4,
-        overdue_payments=overdue.height,
-        documents_for_review=8,
-    )
+    students = get_students()
+    frame = pl.DataFrame([student.model_dump(mode="json") for student in students])
+    return DashboardSummary(total_students=frame.height, collected_this_month=4280000, active_courses=14, average_attendance=91.4, overdue_payments=frame.filter(pl.col("status") == "Overdue").height, documents_for_review=8)
 
 
 @app.get("/api/me", response_model=StudentMe, tags=["student portal"])
 async def current_student() -> StudentMe:
-    student = STUDENTS[0]
-    return StudentMe(
-        id=student.id,
-        student_code=student.student_code,
-        name=student.name,
-        email=student.email,
-        phone=student.phone,
-        date_of_birth=student.date_of_birth,
-        city=student.city,
-        emergency_contact_name=student.emergency_contact_name,
-        emergency_contact_phone=student.emergency_contact_phone,
-        course=student.course,
-        batch=student.batch,
-        enrollment_date=student.enrollment_date,
-        fee_plan=student.fee_plan,
-        total_fee=student.total_fee,
-        paid_amount=student.paid_amount,
-        status="Active",
-        balance=student.balance,
-    )
+    return StudentMe.model_validate(get_students()[0].model_dump())
 
 
 @app.get("/api/students", response_model=list[Student], tags=["students"])
-async def list_students(
-    search: Annotated[str | None, Query(max_length=100)] = None,
-    status: Annotated[Literal["Paid", "Due soon", "Overdue"] | None, Query()] = None,
-) -> list[Student]:
-    frame = students_frame()
+async def list_students(search: Annotated[str | None, Query(max_length=100)] = None, status: Annotated[StudentStatus | None, Query()] = None) -> list[Student]:
+    students = get_students()
     if search:
         term = search.strip().lower()
-        frame = frame.filter(
-            pl.any_horizontal(
-                pl.col("name").str.to_lowercase().str.contains(term, literal=True),
-                pl.col("email").str.to_lowercase().str.contains(term, literal=True),
-                pl.col("course").str.to_lowercase().str.contains(term, literal=True),
-            )
-        )
+        students = [student for student in students if term in f"{student.name} {student.email} {student.course}".lower()]
     if status:
-        frame = frame.filter(pl.col("status") == status)
-    return [Student.model_validate(row) for row in frame.to_dicts()]
+        students = [student for student in students if student.status == status]
+    return students
+
+
+@app.post("/api/students", response_model=Student, status_code=201, tags=["students"])
+async def create_student(payload: StudentCreate) -> Student:
+    if payload.paid_amount > payload.total_fee:
+        raise HTTPException(status_code=422, detail="Paid amount cannot exceed total fee")
+    student_id = uuid4()
+    status: StudentStatus = "Paid" if payload.paid_amount == payload.total_fee else "Due soon"
+    with connect() as connection:
+        try:
+            connection.execute("""INSERT INTO students (id, student_code, initials, name, email, phone, date_of_birth, city, emergency_contact_name, emergency_contact_phone, course, batch, enrollment_date, fee_plan, total_fee, paid_amount, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (str(student_id), payload.student_code, payload.initials, payload.name, str(payload.email), payload.phone, payload.date_of_birth, payload.city, payload.emergency_contact_name, payload.emergency_contact_phone, payload.course, payload.batch, payload.enrollment_date, payload.fee_plan, payload.total_fee, payload.paid_amount, status))
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(status_code=409, detail="Student code or email already exists") from error
+    return find_student(student_id)
 
 
 @app.get("/api/students/export.csv", tags=["students"])
 async def export_students() -> StreamingResponse:
-    csv_bytes = students_frame().write_csv().encode("utf-8")
-    return StreamingResponse(
-        BytesIO(csv_bytes),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=students.csv"},
-    )
+    frame = pl.DataFrame([student.model_dump(mode="json") for student in get_students()])
+    return StreamingResponse(BytesIO(frame.write_csv().encode()), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=students.csv"})
 
 
 @app.get("/api/payments", response_model=PaymentResponse, tags=["payments"])
 async def list_payments() -> PaymentResponse:
-    frame = students_frame().filter(pl.col("balance") > 0).select(
-        pl.col("id").alias("student_id"),
-        pl.col("name").alias("student_name"),
-        "course",
-        "status",
-        pl.col("balance").alias("amount_due"),
-    )
-    return PaymentResponse(items=[PaymentSummary.model_validate(row) for row in frame.to_dicts()], total_outstanding=frame["amount_due"].sum())
+    items = [PaymentSummary(student_id=student.id, student_name=student.name, course=student.course, status=student.status, amount_due=student.balance) for student in get_students() if student.balance > 0]
+    return PaymentResponse(items=items, total_outstanding=sum(item.amount_due for item in items))
+
+
+@app.post("/api/students/{student_id}/payments", response_model=Student, status_code=201, tags=["payments"])
+async def record_payment(student_id: UUID, payload: PaymentCreate) -> Student:
+    student = find_student(student_id)
+    if payload.amount > student.balance:
+        raise HTTPException(status_code=422, detail="Payment cannot exceed outstanding balance")
+    new_paid = student.paid_amount + payload.amount
+    new_status: StudentStatus = "Paid" if new_paid == student.total_fee else "Due soon"
+    with connect() as connection:
+        connection.execute("UPDATE students SET paid_amount = ?, status = ? WHERE id = ?", (new_paid, new_status, str(student_id)))
+        connection.execute("INSERT INTO payments (id, student_id, amount, method, reference, paid_on) VALUES (?, ?, ?, ?, ?, ?)", (str(uuid4()), str(student_id), payload.amount, payload.method, payload.reference, payload.paid_on))
+    return find_student(student_id)
 
 
 @app.get("/api/documents", tags=["documents"])
 async def list_documents() -> dict[str, object]:
-    return {
-        "pending_review": 8,
-        "expired": 3,
-        "completion_rate": 83.0,
-        "items": [
-            {"student": "Sana Khan", "type": "Identity proof", "status": "under_review"},
-            {"student": "Nia Adams", "type": "Certificate", "status": "under_review"},
-        ],
-    }
+    with connect() as connection:
+        rows = [dict(row) for row in connection.execute("SELECT d.id, s.name AS student, d.document_type AS type, d.status, d.file_name FROM documents d JOIN students s ON s.id = d.student_id ORDER BY d.created_at DESC")]
+    return {"pending_review": sum(row["status"] == "under_review" for row in rows), "expired": sum(row["status"] == "expired" for row in rows), "items": rows}
 
 
 @app.post("/api/auth/sso/{provider}/start", response_model=SsoStartResponse, tags=["auth"])
 async def start_sso(provider: Literal["microsoft", "google"]) -> SsoStartResponse:
-    return SsoStartResponse(
-        provider=provider,
-        state=str(uuid4()),
-        message="Demo SSO start. Configure an OIDC provider before production use.",
-    )
+    return SsoStartResponse(provider=provider, state=str(uuid4()), message="Demo SSO start. Configure an OIDC provider before production use.")
