@@ -1,0 +1,18 @@
+{
+  "name": "Student Status Institute OS",
+  "short_name": "Student Status",
+  "description": "Institute operations for student profiles, payments, courses, and documents.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f7f9f7",
+  "theme_color": "#10211e",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23c9f0dc'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Arial' font-size='38' font-weight='700' fill='%23153d31'%3ES%3C/text%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
