@@ -34,7 +34,20 @@ python -m pytest backend/tests -q
 - `POST /api/students/{student_id}/payments` (UPI, card, bank transfer, or cash)
 - `GET /api/documents`
 - `GET /api/me` (current student's safe profile and fee details)
+- `GET /api/me/profile` (role-neutral profile summary for the current student)
+- `GET /api/students/{student_id}/profile` (the same summary for an authorized student)
 - `POST /api/auth/sso/{provider}/start`
+
+### Profile summary shape
+
+Profile consumers can process the same four sections for every student:
+
+- `identity`: stable ID, student code, contact details, and location.
+- `enrollment`: course, batch, start date, and current enrollment status.
+- `finance`: fee totals, paid amount, balance, currency, and payment status.
+- `activity`: attendance and document counts. `completion_percent` and attendance are `null` when that data has not been recorded.
+
+The `profile_version` field allows clients to evolve independently when this contract changes.
 
 ## Production next step
 

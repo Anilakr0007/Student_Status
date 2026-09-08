@@ -84,6 +84,46 @@ class StudentMe(Student):
     currency_code: Currency = "INR"
 
 
+class ProfileIdentity(BaseModel):
+    id: UUID
+    student_code: str
+    initials: str
+    name: str
+    email: EmailStr
+    phone: str
+    city: str
+
+
+class ProfileEnrollment(BaseModel):
+    course: str
+    batch: str
+    enrollment_date: str
+    status: str
+
+
+class ProfileFinance(BaseModel):
+    currency_code: Currency = "INR"
+    total_fee: int = Field(ge=0)
+    paid_amount: int = Field(ge=0)
+    balance: int = Field(ge=0)
+    payment_status: StudentStatus
+
+
+class ProfileActivity(BaseModel):
+    attendance_percent: float | None = Field(default=None, ge=0, le=100)
+    documents_total: int = Field(ge=0)
+    documents_approved: int = Field(ge=0)
+    completion_percent: float | None = Field(default=None, ge=0, le=100)
+
+
+class ProfileSummary(BaseModel):
+    profile_version: str = "1.0"
+    identity: ProfileIdentity
+    enrollment: ProfileEnrollment
+    finance: ProfileFinance
+    activity: ProfileActivity
+
+
 class DashboardSummary(BaseModel):
     total_students: int
     collected_this_month: int
@@ -129,6 +169,49 @@ def find_student(student_id: UUID) -> Student:
     return Student.model_validate(row_to_dict(row))
 
 
+def build_profile_summary(student: Student) -> ProfileSummary:
+    with connect() as connection:
+        attendance = connection.execute(
+            "SELECT COUNT(*) AS total, SUM(status = 'present') AS present FROM attendance WHERE student_id = ?",
+            (str(student.id),),
+        ).fetchone()
+        documents = connection.execute(
+            "SELECT COUNT(*) AS total, SUM(status = 'approved') AS approved FROM documents WHERE student_id = ?",
+            (str(student.id),),
+        ).fetchone()
+
+    attendance_total = attendance["total"] or 0
+    documents_total = documents["total"] or 0
+    return ProfileSummary(
+        identity=ProfileIdentity(
+            id=student.id,
+            student_code=student.student_code,
+            initials=student.initials,
+            name=student.name,
+            email=student.email,
+            phone=student.phone,
+            city=student.city,
+        ),
+        enrollment=ProfileEnrollment(
+            course=student.course,
+            batch=student.batch,
+            enrollment_date=student.enrollment_date,
+            status=student.status,
+        ),
+        finance=ProfileFinance(
+            total_fee=student.total_fee,
+            paid_amount=student.paid_amount,
+            balance=student.balance,
+            payment_status=student.status,
+        ),
+        activity=ProfileActivity(
+            attendance_percent=round((attendance["present"] or 0) / attendance_total * 100, 1) if attendance_total else None,
+            documents_total=documents_total,
+            documents_approved=documents["approved"] or 0,
+        ),
+    )
+
+
 @app.get("/api/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "student-status-api", "database": "sqlite"}
@@ -144,6 +227,16 @@ async def dashboard_summary() -> DashboardSummary:
 @app.get("/api/me", response_model=StudentMe, tags=["student portal"])
 async def current_student() -> StudentMe:
     return StudentMe.model_validate(get_students()[0].model_dump())
+
+
+@app.get("/api/me/profile", response_model=ProfileSummary, tags=["student portal"])
+async def current_profile() -> ProfileSummary:
+    return build_profile_summary(get_students()[0])
+
+
+@app.get("/api/students/{student_id}/profile", response_model=ProfileSummary, tags=["students"])
+async def student_profile(student_id: UUID) -> ProfileSummary:
+    return build_profile_summary(find_student(student_id))
 
 
 @app.get("/api/students", response_model=list[Student], tags=["students"])

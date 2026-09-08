@@ -41,6 +41,18 @@ def test_current_student_does_not_expose_directory_fields() -> None:
     assert payload["currency_code"] == "INR"
 
 
+def test_profile_summary_has_consistent_sections() -> None:
+    response = client.get("/api/me/profile")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["profile_version"] == "1.0"
+    assert payload["identity"]["name"] == "Jordan Mitchell"
+    assert payload["enrollment"]["course"] == "Product Design"
+    assert payload["finance"]["balance"] == 0
+    assert payload["activity"]["documents_total"] == 2
+    assert payload["activity"]["attendance_percent"] in (None, 100.0)
+
+
 def test_payment_contract_uses_inr_amount_fields() -> None:
     response = client.get("/api/payments")
     assert response.status_code == 200
